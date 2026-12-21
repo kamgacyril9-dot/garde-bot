@@ -69,6 +69,12 @@ async function start() {
           if (p?.admin) continue;
 
           await sock.sendMessage(jid, { delete: m.key });
+          const qui = m.key.participant;
+const estLien = LINK_REGEX.test(text);
+const reponse = estLien
+  ? "ne renvoie plus de liens dans ce groupe, sinon tu seras supprimé."
+  : "la vente de comptes est interdite dans ce groupe, sinon tu seras supprimé.";
+await sock.sendMessage(jid, { text: "@" + qui.split("@")[0] + " " + reponse, mentions: [qui] });
           console.log("Message supprime dans", meta.subject);
         } catch (e) { console.log("Erreur message:", e?.message); }
       }
