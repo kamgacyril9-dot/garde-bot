@@ -8,6 +8,16 @@ process.on("uncaughtException", (e) => console.log("Erreur ignoree:", e?.message
 const AUTH_DIR = process.env.AUTH_DIR || "/data/auth";
 const PHONE = (process.env.PHONE_NUMBER || process.env.NUMERO_DE_TELEPHONE || "").replace(/\D/g, "");
 
+const LINK_REGEX = /(https?:\/\/|www\.|chat\.whatsapp\.com|wa\.me\/|t\.me\/|\b[a-z0-9-]+\.(com|net|org|io|me|ly|co|app|xyz|info|link)\b)/i;
+const BAD_WORDS = ["compte a vendre", "comptes a vendre", "vente de compte", "vends compte", "account for sale", "accounts for sale", "selling account", "sell account"];
+
+const normalize = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+function getText(msg) {
+  const x = msg.ephemeralMessage?.message || msg.viewOnceMessage?.message || msg;
+  return x.conversation || x.extendedTextMessage?.text || x.imageMessage?.caption || x.videoMessage?.caption || x.documentMessage?.caption || "";
+}
+
 async function start() {
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -34,13 +44,34 @@ async function start() {
       }
     });
 
-    sock.ev.on("messages.upsert", async ({ messages }) => {
-      try {
-        const m = messages[0];
-        if (!m?.message || m.key.fromMe) return;
-        const text = m.message.conversation || m.message.extendedTextMessage?.text || "";
-        if (text.trim().toLowerCase() === "ping") await sock.sendMessage(m.key.remoteJid, { text: "pong" });
-      } catch (e) { console.log("Erreur message:", e?.message); }
+    sock.ev.on("messages.upsert", async ({ messages, type }) => {
+      if (type !== "notify") return;
+      for (const m of messages) {
+        try {
+          if (!m?.message || m.key.fromMe) continue;
+          const jid = m.key.remoteJid;
+          const text = getText(m.message);
+
+          if (text.trim().toLowerCase() === "ping") {
+            await sock.sendMessage(jid, { text: "pong" });
+            continue;
+          }
+
+          if (!jid || !jid.endsWith("@g.us")) continue;
+          console.log("Message de groupe recu de", m.key.participant);
+
+          const bad = LINK_REGEX.test(text) || BAD_WORDS.some((w) => normalize(text).includes(w));
+          if (!bad) continue;
+
+          const meta = await sock.groupMetadata(jid);
+          const senders = [m.key.participant, m.key.participantAlt].filter(Boolean);
+          const p = meta.participants.find((x) => senders.some((s) => s === x.id || s === x.lid || s === x.phoneNumber));
+          if (p?.admin) continue;
+
+          await sock.sendMessage(jid, { delete: m.key });
+          console.log("Message supprime dans", meta.subject);
+        } catch (e) { console.log("Erreur message:", e?.message); }
+      }
     });
   } catch (e) {
     console.log("Erreur demarrage:", e?.message);
